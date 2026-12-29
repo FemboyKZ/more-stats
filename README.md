@@ -1,6 +1,6 @@
 # More Stats
 
-![Downloads](https://img.shields.io/github/downloads/FemboyKZ/more-stats/total?style=flat-square) ![Last commit](https://img.shields.io/github/last-commit/FemboyKZ/more-stats?style=flat-square) ![Open issues](https://img.shields.io/github/issues/FemboyKZ/more-stats?style=flat-square) ![Closed issues](https://img.shields.io/github/issues-closed/FemboyKZ/more-stats?style=flat-square) ![Size](https://img.shields.io/github/repo-size/FemboyKZ/more-stats?style=flat-square) ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/FemboyKZ/more-stats/main.yml?style=flat-square)
+![Downloads](https://img.shields.io/github/downloads/FemboyKZ/more-stats/total?style=flat-square) ![Last commit](https://img.shields.io/github/last-commit/FemboyKZ/more-stats?style=flat-square) ![Open issues](https://img.shields.io/github/issues/FemboyKZ/more-stats?style=flat-square) ![Closed issues](https://img.shields.io/github/issues-closed/FemboyKZ/more-stats?style=flat-square) ![Size](https://img.shields.io/github/repo-size/FemboyKZ/more-stats?style=flat-square) ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/FemboyKZ/more-stats/master.yml?style=flat-square)
 
 Plugin to display statistics about various KZ actions. Read [this](https://github.com/Szwagi/more-stats/blob/main/README.md) if you are looking to migrate from Szwagi's plugins.
 
