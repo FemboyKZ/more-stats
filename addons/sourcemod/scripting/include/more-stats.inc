@@ -7,18 +7,11 @@
 
 enum
 {
-	StrafeDirection_None, 
-	StrafeDirection_Left, 
-	StrafeDirection_Right
-};
-
-enum
-{
 	Scope_AllTime,	// Tracked across sessions
-	Scope_Session,	// Tracked in this session only
+	Scope_Session,	// Tracked on the current map only
 	Scope_Run,		// Tracked only in current active run
-	Scope_Segment,	// Tracked only during a segement
-	Scope_InAir,	// Tracked only when in the air
+	Scope_Segment,	// Tracked only during a segment
+	Scope_InAir,	// The current jump, or the last one after landing
 	SCOPE_COUNT
 };
 
@@ -35,7 +28,8 @@ enum
 {
 	ResetType_ResetCount,
 	ResetType_CompletionCount,
-	ResetType_ProCompletionCount
+	ResetType_ProCompletionCount,
+	RESETTYPE_COUNT
 };
 
 enum
@@ -46,7 +40,8 @@ enum
 	AirType_DeadAir,
 	AirType_BadAngles,
 	AirType_AirAccelTime,
-	AirType_AirVelChangeTime
+	AirType_AirVelChangeTime,
+	AIRTYPE_COUNT
 };
 
 enum
@@ -55,14 +50,14 @@ enum
 	ScrollEff_FastScrolls,
 	ScrollEff_SlowScrolls,
 	ScrollEff_TimingTotal,
-	ScrollEff_TimingSamples	
+	ScrollEff_TimingSamples,
+	SCROLLEFF_COUNT
 };
 
 
 // Constants
 #define MAX_BHOP_TICKS 8
 #define MAX_PERF_STREAK 24
-#define MAX_SCROLL_TICKS 16
 #define RESETSTATS_MAXSCOPE 4
 #define BHOPSTATS_MAXSCOPE 4
 #define AIRSTATS_MAXSCOPE 5
@@ -74,18 +69,18 @@ enum
  * @param client		Client index.
  * @param course		Client course.
  * @param mode			Client mode.
- * @param scope			Tracker scope.
+ * @param scope			Tracker scope. Scope_Run and Scope_InAir are not supported.
  * @return				Player's reset count on current map with the specified scope, course, and mode.
  */
 native int MoreStats_GetResetCount(int client, int course, int mode, int scope);
 
 /**
- * Gets a player's reset count.
+ * Gets a player's completion count.
  *
  * @param client		Client index.
  * @param course		Client course.
  * @param mode			Client mode.
- * @param scope			Tracker scope.
+ * @param scope			Tracker scope. Scope_Run and Scope_InAir are not supported.
  * @param pro			True to get PRO completions only.
  * @return				Player's completion count on the specified course and mode on the current map.
  */
@@ -96,8 +91,8 @@ native int MoreStats_GetCompletionCount(int client, int course, int mode, int sc
  *
  * @param client		Client index.
  * @param mode			Client mode.
- * @param tick			Number of ticks on the ground before jumping.
- * @param scope			Tracker scope.
+ * @param tick			Number of ticks on the ground before jumping, 0 (perf) to MAX_BHOP_TICKS - 1.
+ * @param scope			Tracker scope. Scope_InAir is not supported.
  * @return				Number of bhops done on the specified mode and after the specified number of ticks on the ground.
  */
 native int MoreStats_GetBhopTicks(int client, int mode, int tick, int scope);
@@ -107,8 +102,8 @@ native int MoreStats_GetBhopTicks(int client, int mode, int tick, int scope);
  *
  * @param client		Client index.
  * @param mode			Client mode.
- * @param streak		Length of bhop streak.
- * @param scope			Tracker scope.
+ * @param streak		Length of bhop streak, 1 to MAX_PERF_STREAK.
+ * @param scope			Tracker scope. Scope_InAir is not supported.
  * @return				Number of 1-tick perf streaks with the specified length done on the specified mode.
  */
 native int MoreStats_GetPerfStreaks(int client, int mode, int streak, int scope);
@@ -119,7 +114,7 @@ native int MoreStats_GetPerfStreaks(int client, int mode, int streak, int scope)
  * @param client		Client index.
  * @param mode			Client mode.
  * @param type			Scroll statistics type. (RegisteredScrolls/FastScrolls/SlowScrolls/TimingTotal/TimingSamples)
- * @param scope			Tracker scope.
+ * @param scope			Tracker scope. Scope_InAir is not supported.
  * @return				Player's scroll statistics of specified type on the specified mode.
  */
 native int MoreStats_GetScrollStats(int client, int mode, int type, int scope);
@@ -129,7 +124,7 @@ native int MoreStats_GetScrollStats(int client, int mode, int type, int scope);
  *
  * @param client		Client index.
  * @param mode			Client mode.
- * @param scope			Tracker scope.
+ * @param scope			Tracker scope. Scope_InAir is not supported.
  * @return				Player's perf count on the specified mode.
  */
 native int MoreStats_GetPerfCount(int client, int mode, int scope);
@@ -206,14 +201,14 @@ native int MoreStats_GetAirVelChangeTime(int client, int mode, int scope);
 
 // Dependency
 
-public SharedPlugin __pl_more_stats = 
+public SharedPlugin __pl_more_stats =
 {
-	name = "more-stats", 
-	file = "more-stats.smx", 
+	name = "more-stats",
+	file = "more-stats.smx",
 	#if defined REQUIRE_PLUGIN
-	required = 1, 
+	required = 1,
 	#else
-	required = 0, 
+	required = 0,
 	#endif
 };
 
@@ -232,6 +227,6 @@ public void __pl_more_stats_SetNTVOptional()
 	MarkNativeAsOptional("MoreStats_GetDeadAir");
 	MarkNativeAsOptional("MoreStats_GetBadAngles");
 	MarkNativeAsOptional("MoreStats_GetAirAccelTime");
-	MarkNativeAsOptional("MoreStats_GetAirVelChangeTime");	
+	MarkNativeAsOptional("MoreStats_GetAirVelChangeTime");
 }
 #endif

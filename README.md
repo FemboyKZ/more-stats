@@ -8,9 +8,9 @@ Plugin to display statistics about various KZ actions. Read [this](https://githu
 
 ### Arguments
 
-- Scope (s): `all` (`alltime` / `overall`) / `session` / `run` (not available for ResetStats) / `segment` / `jump` (exclusive to AirStats). Commands will show alltime statistics by default.
+- Scope (s): `all` (`alltime` / `overall`) / `session` (since you joined the current map) / `run` (not available for ResetStats) / `segment` / `jump` (current or last jump, exclusive to AirStats). Commands will show alltime statistics by default.
 - Mode (m): `kzt` / `skz` / `vnl`. Commands will use the current mode by default.
-- Course (c): 0 (main course), 1-100 (bonuses). Commands will use the current course by default.
+- Course (c): 0 (main course), 1-99 (bonuses). Commands will use the current course by default.
 - For ResetStats, map name can be used instead of scope to show reset statistics for the requested map instead.
 
 #### General
@@ -51,7 +51,7 @@ Plugin to display statistics about various KZ actions. Read [this](https://githu
 
 ### Admin Commands
 
-- `!morestatsdelete <UID> <all/bhop/reset/air>.` - Delete statistics of selected player. UID is the number found in player's SteamID3: `[U:1:XXXXXXXXX]`
+- `!morestatsdelete <UID> <all/bhop/reset/air>` - Delete statistics of selected player. UID is the number found in player's SteamID3: `[U:1:XXXXXXXXX]`
 
 ### Dependencies
 
@@ -61,6 +61,7 @@ Plugin to display statistics about various KZ actions. Read [this](https://githu
 ### Notes
 
 - Requires `more-stats` in databases config.
+- Session stats, segment stats and the chat displays reset on every map change.
 - Not every perf would result in a speed gain. More precisely (KZT/VNL example):
 
 | # ticks on ground       | 0 (considered as 1 tick in more-stats)   | 1                                        | 2+                                         |

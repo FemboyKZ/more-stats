@@ -58,76 +58,65 @@ void LoadClientStats(int client)
 void LoadClientBhopStats(int userid, int steamid)
 {
 	char query[256];
-	Transaction txn = new Transaction();
 
 	FormatEx(query, sizeof(query),
 		"SELECT Mode, StatType1, StatType2, StatCount " ...
 		"FROM BhopStats " ...
 		"WHERE SteamID32 = %d", steamid);
-	txn.AddQuery(query);
 
-	gH_DB.Execute(txn, SQLTxnSuccess_LoadClientBhopStats, SQLTxnFailure_LogError, userid, DBPrio_Normal);
+	gH_DB.Query(SQLQuery_LoadClientBhopStats, query, userid);
 }
 
 void LoadClientResetStats(int userid, int steamid)
 {
-	char query[256];
-	Transaction txn = new Transaction();
+	char query[512];
 
-	char map[32];
+	char map[128];
 	GetCurrentMapDisplayName(map, sizeof(map));
 
-	FormatEx(query, sizeof(query),
+	gH_DB.Format(query, sizeof(query),
 		"SELECT Course, Mode, ResetType, ResetCount " ...
 		"FROM ResetStats " ...
 		"WHERE SteamID32 = %d " ...
 		"AND Map = '%s'", steamid, map);
-	txn.AddQuery(query);
-	gH_DB.Execute(txn, SQLTxnSuccess_LoadClientResetStats, SQLTxnFailure_LogError, userid, DBPrio_Normal);
+	gH_DB.Query(SQLQuery_LoadClientResetStats, query, userid);
 }
 
-void LoadClientResetStatsForMap(int userid, int steamid, char[] map, int course, int mode, int resetType)
+void LoadClientResetStatsForMap(int userid, int steamid, const char[] map, int course, int mode, int resetType)
 {
-	char query[256];
+	char query[1024];
 	Transaction txn = new Transaction();
 
-	FormatEx(query, sizeof(query),
+	gH_DB.Format(query, sizeof(query),
 		"SELECT ResetCount, ResetType, Map " ...
 		"FROM ResetStats " ...
 		"WHERE SteamID32 = %d " ...
 		"AND Course = %d " ...
 		"AND Mode = %d " ...
-		"AND Map LIKE '%%%s%%' "...
-		"ORDER BY (Map='%s') DESC, LENGTH(Map) " ...
-    	"LIMIT 1", steamid, course, mode, map, map);
+		"AND Map = (" ...
+			"SELECT Map " ...
+			"FROM ResetStats " ...
+			"WHERE SteamID32 = %d " ...
+			"AND Course = %d " ...
+			"AND Mode = %d " ...
+			"AND Map LIKE '%%%s%%' " ...
+			"ORDER BY (Map='%s') DESC, LENGTH(Map) " ...
+			"LIMIT 1)", steamid, course, mode, steamid, course, mode, map, map);
 
-	txn.AddQuery(query);
-	if (resetType == ResetType_ResetCount)
-	{
-		gH_DB.Execute(txn, SQLTxnSuccess_LoadClientResetCountForMap, SQLTxnFailure_LogError, userid, DBPrio_Normal);
-	}
-	else if (resetType == ResetType_ResetCount)
-	{
-		gH_DB.Execute(txn, SQLTxnSuccess_LoadClientCompletionCountForMap, SQLTxnFailure_LogError, userid, DBPrio_Normal);
-	}
-	else
-	{
-		gH_DB.Execute(txn, SQLTxnSuccess_LoadClientProCompletionCountForMap, SQLTxnFailure_LogError, userid, DBPrio_Normal);
-	}
+	txn.AddQuery(query, resetType);
+	gH_DB.Execute(txn, SQLTxnSuccess_LoadClientResetStatsForMap, SQLTxnFailure_LogError, userid, DBPrio_Normal);
 }
 
 void LoadClientAirStats(int userid, int steamid)
 {
 	char query[256];
-	Transaction txn = new Transaction();
 
 	FormatEx(query, sizeof(query),
 		"SELECT Mode, AirType, Count " ...
 		"FROM AirStats " ...
 		"WHERE SteamID32 = %d", steamid);
-	txn.AddQuery(query);
 
-	gH_DB.Execute(txn, SQLTxnSuccess_LoadClientAirStats, SQLTxnFailure_LogError, userid, DBPrio_Normal);
+	gH_DB.Query(SQLQuery_LoadClientAirStats, query, userid);
 }
 
 void SaveClientBhopStats(int client)
@@ -167,35 +156,15 @@ void SaveClientBhopStats(int client)
 				StrCat(query, sizeof(query), buffer);
 			}
 		}
-		if (gI_SumRegisteredScrolls[client][mode][Scope_AllTime] > 0)
+		for (int type = 0; type < SCROLLEFF_COUNT; type++)
 		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d,%d),", steamid, mode, StatType_ScrollEff, ScrollEff_RegisteredScrolls, gI_SumRegisteredScrolls[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_SumFastScrolls[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d,%d),", steamid, mode, StatType_ScrollEff, ScrollEff_FastScrolls, gI_SumFastScrolls[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_SumSlowScrolls[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d,%d),", steamid, mode, StatType_ScrollEff, ScrollEff_SlowScrolls, gI_SumSlowScrolls[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_TimingTotal[client][mode][Scope_AllTime])
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d,%d),", steamid, mode, StatType_ScrollEff, ScrollEff_TimingTotal, gI_TimingTotal[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_TimingSamples[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d,%d),", steamid, mode, StatType_ScrollEff, ScrollEff_TimingSamples, gI_TimingSamples[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
+			// The timing total can be negative.
+			if (gI_ScrollStats[client][mode][type][Scope_AllTime] != 0)
+			{
+				emptyQuery = false;
+				FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d,%d),", steamid, mode, StatType_ScrollEff, type, gI_ScrollStats[client][mode][type][Scope_AllTime]);
+				StrCat(query, sizeof(query), buffer);
+			}
 		}
 		if (gI_GOKZPerfCount[client][mode][Scope_AllTime] > 0)
 		{
@@ -219,52 +188,48 @@ void SaveClientBhopStats(int client)
 void SaveClientResetStats(int client)
 {
 	int steamid = GetSteamAccountID(client);
-	if (steamid == 0 || !gB_BhopStatsLoaded[client])
+	if (steamid == 0 || !gB_ResetStatsLoaded[client])
 	{
 		return;
 	}
 
-	char query[2048];
-	char buffer[128];
+	char query[4096];
+	char buffer[320];
 	Transaction txn = new Transaction();
 
-	char map[32];
+	char map[128];
 	GetCurrentMapDisplayName(map, sizeof(map));
 	bool emptyQuery = true;
 
-	FormatEx(query, sizeof(query), "DELETE FROM ResetStats WHERE SteamID32 = %d AND Map = '%s'", steamid, map);
+	gH_DB.Format(query, sizeof(query), "DELETE FROM ResetStats WHERE SteamID32 = %d AND Map = '%s'", steamid, map);
 	txn.AddQuery(query);
 
-	FormatEx(query, sizeof(query), "INSERT INTO ResetStats (SteamID32, Map, Course, Mode, ResetType, ResetCount) VALUES ");
-
-	for (int course = 0; course < GOKZ_MAX_COURSES - 1; course++)
+	for (int course = 0; course < GOKZ_MAX_COURSES; course++)
 	{
+		// One insert per course: all of them together don't fit the buffer.
+		bool emptyCourse = true;
+		FormatEx(query, sizeof(query), "INSERT INTO ResetStats (SteamID32, Map, Course, Mode, ResetType, ResetCount) VALUES ");
 		for (int mode = 0; mode < MODE_COUNT; mode++)
 		{
-			if (gI_ResetCount[client][course][mode][Scope_AllTime] > 0)
+			for (int type = 0; type < RESETTYPE_COUNT; type++)
 			{
-				emptyQuery = false;
-				FormatEx(buffer, sizeof(buffer), "(%d,'%s',%d,%d,%d,%d),", steamid, map, course, mode, ResetType_ResetCount, gI_ResetCount[client][course][mode][Scope_AllTime]);
-				StrCat(query, sizeof(query), buffer);
+				if (gI_ResetStats[client][course][mode][type][Scope_AllTime] > 0)
+				{
+					emptyCourse = false;
+					gH_DB.Format(buffer, sizeof(buffer), "(%d,'%s',%d,%d,%d,%d),", steamid, map, course, mode, type, gI_ResetStats[client][course][mode][type][Scope_AllTime]);
+					StrCat(query, sizeof(query), buffer);
+				}
 			}
-			if (gI_CompletionCount[client][course][mode][Scope_AllTime] > 0)
-			{
-				emptyQuery = false;
-				FormatEx(buffer, sizeof(buffer), "(%d,'%s',%d,%d,%d,%d),", steamid, map, course, mode, ResetType_CompletionCount, gI_CompletionCount[client][course][mode][Scope_AllTime]);
-				StrCat(query, sizeof(query), buffer);
-			}
-			if (gI_ProCompletionCount[client][course][mode][Scope_AllTime] > 0)
-			{
-				emptyQuery = false;
-				FormatEx(buffer, sizeof(buffer), "(%d,'%s',%d,%d,%d,%d),", steamid, map, course, mode, ResetType_ProCompletionCount, gI_ProCompletionCount[client][course][mode][Scope_AllTime]);
-				StrCat(query, sizeof(query), buffer);
-			}
+		}
+		if (!emptyCourse)
+		{
+			emptyQuery = false;
+			query[strlen(query) - 1] = 0;
+			txn.AddQuery(query);
 		}
 	}
 	if (!emptyQuery)
 	{
-		query[strlen(query) - 1] = 0;
-		txn.AddQuery(query);
 		gH_DB.Execute(txn, _, SQLTxnFailure_LogError, _, DBPrio_Normal);
 	}
 	else
@@ -276,12 +241,12 @@ void SaveClientResetStats(int client)
 void SaveClientAirStats(int client)
 {
 	int steamid = GetSteamAccountID(client);
-	if (steamid == 0 || !gB_BhopStatsLoaded[client])
+	if (steamid == 0 || !gB_AirStatsLoaded[client])
 	{
 		return;
 	}
 
-	char query[8192];
+	char query[1024];
 	char buffer[128];
 	Transaction txn = new Transaction();
 	bool emptyQuery = true;
@@ -292,47 +257,14 @@ void SaveClientAirStats(int client)
 	FormatEx(query, sizeof(query), "INSERT INTO AirStats (SteamID32, Mode, AirType, Count) VALUES ");
 	for (int mode = 0; mode < MODE_COUNT; mode++)
 	{
-		if (gI_AirTime[client][mode][Scope_AllTime] > 0)
+		for (int type = 0; type < AIRTYPE_COUNT; type++)
 		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, AirType_AirTime, gI_AirTime[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_Strafes[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, AirType_Strafes, gI_Strafes[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_Overlap[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, AirType_OverLap, gI_Overlap[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_DeadAir[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, AirType_DeadAir, gI_DeadAir[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_BadAngles[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, AirType_BadAngles, gI_BadAngles[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_AirAccelTime[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, AirType_AirAccelTime, gI_AirAccelTime[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
-		}
-		if (gI_AirVelChangeTime[client][mode][Scope_AllTime] > 0)
-		{
-			emptyQuery = false;
-			FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, AirType_AirVelChangeTime, gI_AirVelChangeTime[client][mode][Scope_AllTime]);
-			StrCat(query, sizeof(query), buffer);
+			if (gI_AirStats[client][mode][type][Scope_AllTime] > 0)
+			{
+				emptyQuery = false;
+				FormatEx(buffer, sizeof(buffer), "(%d,%d,%d,%d),", steamid, mode, type, gI_AirStats[client][mode][type][Scope_AllTime]);
+				StrCat(query, sizeof(query), buffer);
+			}
 		}
 	}
 
@@ -351,9 +283,9 @@ void SaveClientAirStats(int client)
 void DeleteStats(int uid, char[] stats)
 {
 	int client = 0;
-	for (int i = 1; i < MAXPLAYERS + 1; i++)
+	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && !IsFakeClient(i) && GetSteamAccountID(i) == uid)
+		if (IsClientConnected(i) && !IsFakeClient(i) && GetSteamAccountID(i) == uid)
 		{
 			client = i;
 			break;
@@ -361,35 +293,19 @@ void DeleteStats(int uid, char[] stats)
 	}
 	Transaction txn = new Transaction();
 	char query[1024];
-	if (StrEqual(stats, "all", false))
-	{
-		FormatEx(query, sizeof(query), "DELETE FROM BhopStats WHERE SteamID32 = %d", uid);
-		txn.AddQuery(query);
-		FormatEx(query, sizeof(query), "DELETE FROM ResetStats WHERE SteamID32 = %d", uid);
-		txn.AddQuery(query);
-		FormatEx(query, sizeof(query), "DELETE FROM AirStats WHERE SteamID32 = %d", uid);
-		txn.AddQuery(query);
-		if (client)
-		{
-			InitializeBhopStats(client);
-			InitializeResetStats(client);
-			InitializeAirStats(client);
-			gB_BhopStatsLoaded[client] = true;
-			gB_ResetStatsLoaded[client] = true;
-			gB_AirStatsLoaded[client] = true;
-		}
-	}
-	else if (StrEqual(stats, "bhop", false))
+	bool all = StrEqual(stats, "all", false);
+	if (all || StrEqual(stats, "bhop", false))
 	{
 		if (client)
 		{
+			// Marked as loaded, so a load still in flight drops the old rows.
 			InitializeBhopStats(client);
 			gB_BhopStatsLoaded[client] = true;
 		}
 		FormatEx(query, sizeof(query), "DELETE FROM BhopStats WHERE SteamID32 = %d", uid);
 		txn.AddQuery(query);
 	}
-	else if (StrEqual(stats, "reset", false))
+	if (all || StrEqual(stats, "reset", false))
 	{
 		if (client)
 		{
@@ -399,7 +315,7 @@ void DeleteStats(int uid, char[] stats)
 		FormatEx(query, sizeof(query), "DELETE FROM ResetStats WHERE SteamID32 = %d", uid);
 		txn.AddQuery(query);
 	}
-	else if (StrEqual(stats, "air", false))
+	if (all || StrEqual(stats, "air", false))
 	{
 		if (client)
 		{
@@ -417,41 +333,37 @@ void SQLTxnFailure_LogError(Database db, any unused, int numQueries, const char[
 	LogError("[MoreStats] %s", error);
 }
 
-void SQLTxnSuccess_LoadClientResetStats(Database db, int userid, int numQueries, DBResultSet[] results, any[] queryData)
+void SQLQuery_LoadClientResetStats(Database db, DBResultSet results, const char[] error, int userid)
 {
+	if (results == null)
+	{
+		LogError("[MoreStats] %s", error);
+		return;
+	}
+
 	int client = GetClientOfUserId(userid);
-	if (client == 0)
+	if (client == 0 || gB_ResetStatsLoaded[client])
 	{
 		return;
 	}
 
-	while (results[0].FetchRow())
+	while (results.FetchRow())
 	{
-		int course = results[0].FetchInt(0);
-		int mode = results[0].FetchInt(1);
-		int resetType = results[0].FetchInt(2);
-		int count = results[0].FetchInt(3);
+		int course = results.FetchInt(0);
+		int mode = results.FetchInt(1);
+		int resetType = results.FetchInt(2);
+		int count = results.FetchInt(3);
 
-		switch (resetType) {
-			case ResetType_ResetCount:
-			{
-				gI_ResetCount[client][course][mode][Scope_AllTime] = count;
-			}
-			case ResetType_CompletionCount:
-			{
-				gI_CompletionCount[client][course][mode][Scope_AllTime] = count;
-			}
-			case ResetType_ProCompletionCount:
-			{
-				gI_ProCompletionCount[client][course][mode][Scope_AllTime] = count;
-			}
+		if (resetType >= 0 && resetType < RESETTYPE_COUNT)
+		{
+			gI_ResetStats[client][course][mode][resetType][Scope_AllTime] += count;
 		}
 	}
 
-	gB_BhopStatsLoaded[client] = true;
+	gB_ResetStatsLoaded[client] = true;
 }
 
-void SQLTxnSuccess_LoadClientResetCountForMap(Database db, int userid, int numQueries, DBResultSet[] results, any[] queryData)
+void SQLTxnSuccess_LoadClientResetStatsForMap(Database db, int userid, int numQueries, DBResultSet[] results, any[] queryData)
 {
 	int client = GetClientOfUserId(userid);
 	if (client == 0)
@@ -459,122 +371,44 @@ void SQLTxnSuccess_LoadClientResetCountForMap(Database db, int userid, int numQu
 		return;
 	}
 	bool success = false;
-	int resetCount;
+	int counts[RESETTYPE_COUNT];
 	char map[128];
 	while (results[0].FetchRow())
 	{
 		success = true;
-		int count = results[0].FetchInt(0);
-		int resetType = results[0].FetchInt(1);
-
+		counts[results[0].FetchInt(1)] = results[0].FetchInt(0);
 		results[0].FetchString(2, map, sizeof(map));
-		switch (resetType) {
-			case ResetType_ResetCount:
-			{
-				resetCount = count;
-			}
-		}
 	}
-	if (success)
+	if (!success)
 	{
-		GOKZ_PrintToChat(client, true, "Reset count for {blue}%s{grey} : {lime}%i", map, resetCount);
-	}
-	else
-	{
-		GOKZ_PrintToChat(client, true, "Failed to retrieve reset statistics.");
-	}
-}
-
-void SQLTxnSuccess_LoadClientCompletionCountForMap(Database db, int userid, int numQueries, DBResultSet[] results, any[] queryData)
-{
-	int client = GetClientOfUserId(userid);
-	if (client == 0)
-	{
+		GOKZ_PrintToChat(client, true, "No reset statistics found.");
 		return;
 	}
-	bool success = false;
-	int resetCount, completionCount;
-	char map[128];
-	while (results[0].FetchRow())
-	{
-		success = true;
-		int count = results[0].FetchInt(0);
-		int resetType = results[0].FetchInt(1);
-		results[0].FetchString(2, map, sizeof(map));
-		switch (resetType) {
-			case ResetType_ResetCount:
-			{
-				resetCount = count;
-			}
-			case ResetType_CompletionCount:
-			{
-				completionCount = count;
-			}
-		}
-	}
-	if (success)
-	{
-		float percent = resetCount == 0 ? 0.0 : float(completionCount) / resetCount * 100;
-		GOKZ_PrintToChat(client, true, "Completion count for {blue}%s{grey}: {lime}%i {grey}/ {lime}%i {grey}| {lime}%.2f{grey}%%", map, completionCount, resetCount, percent);
-	}
-	else
-	{
-		GOKZ_PrintToChat(client, true, "Failed to retrieve reset statistics.");
-	}
+
+	int resetType = queryData[0];
+	PrintResetStats(client, resetType, counts[ResetType_ResetCount], counts[resetType], map);
 }
 
-void SQLTxnSuccess_LoadClientProCompletionCountForMap(Database db, int userid, int numQueries, DBResultSet[] results, any[] queryData)
+void SQLQuery_LoadClientBhopStats(Database db, DBResultSet results, const char[] error, int userid)
 {
-	int client = GetClientOfUserId(userid);
-	if (client == 0)
+	if (results == null)
 	{
+		LogError("[MoreStats] %s", error);
 		return;
 	}
-	bool success = false;
-	int resetCount, proCompletionCount;
-	char map[128];
-	while (results[0].FetchRow())
-	{
-		success = true;
-		int count = results[0].FetchInt(0);
-		int resetType = results[0].FetchInt(1);
-		results[0].FetchString(2, map, sizeof(map));
-		switch (resetType) {
-			case ResetType_ResetCount:
-			{
-				resetCount = count;
-			}
-			case ResetType_ProCompletionCount:
-			{
-				proCompletionCount = count;
-			}
-		}
-	}
-	if (success)
-	{
-		float percent = resetCount == 0 ? 0.0 : float(proCompletionCount) / resetCount * 100;
-		GOKZ_PrintToChat(client, true, "Pro completion count for {blue}%s{grey}: {lime}%i {grey}/ {lime}%i {grey}| {lime}%.2f{grey}%%", map, proCompletionCount, resetCount, percent);
-	}
-	else
-	{
-		GOKZ_PrintToChat(client, true, "Failed to retrieve reset statistics.");
-	}
-}
 
-void SQLTxnSuccess_LoadClientBhopStats(Database db, int userid, int numQueries, DBResultSet[] results, any[] queryData)
-{
 	int client = GetClientOfUserId(userid);
-	if (client == 0)
+	if (client == 0 || gB_BhopStatsLoaded[client])
 	{
 		return;
 	}
 
-	while (results[0].FetchRow())
+	while (results.FetchRow())
 	{
-		int mode = results[0].FetchInt(0);
-		int type1 = results[0].FetchInt(1);
-		int type2 = results[0].FetchInt(2);
-		int count = results[0].FetchInt(3);
+		int mode = results.FetchInt(0);
+		int type1 = results.FetchInt(1);
+		int type2 = results.FetchInt(2);
+		int count = results.FetchInt(3);
 
 		switch (type1)
 		{
@@ -582,42 +416,26 @@ void SQLTxnSuccess_LoadClientBhopStats(Database db, int userid, int numQueries, 
 			{
 				if (type2 >= 0 && type2 < MAX_BHOP_TICKS)
 				{
-					gI_BhopTicks[client][mode][type2][Scope_AllTime] = count;
+					gI_BhopTicks[client][mode][type2][Scope_AllTime] += count;
 				}
 			}
 			case StatType_PerfStreaks:
 			{
 				if (type2 >= 0 && type2 < MAX_PERF_STREAK)
 				{
-					gI_PerfStreaks[client][mode][type2][Scope_AllTime] = count;
+					gI_PerfStreaks[client][mode][type2][Scope_AllTime] += count;
 				}
 			}
 			case StatType_ScrollEff:
 			{
-				if (type2 == ScrollEff_RegisteredScrolls)
+				if (type2 >= 0 && type2 < SCROLLEFF_COUNT)
 				{
-					gI_SumRegisteredScrolls[client][mode][Scope_AllTime] = count;
-				}
-				else if (type2 == ScrollEff_FastScrolls)
-				{
-					gI_SumFastScrolls[client][mode][Scope_AllTime] = count;
-				}
-				else if (type2 == ScrollEff_SlowScrolls)
-				{
-					gI_SumSlowScrolls[client][mode][Scope_AllTime] = count;
-				}
-				else if (type2 == ScrollEff_TimingTotal)
-				{
-					gI_TimingTotal[client][mode][Scope_AllTime] = count;
-				}
-				else if (type2 == ScrollEff_TimingSamples)
-				{
-					gI_TimingSamples[client][mode][Scope_AllTime] = count;
+					gI_ScrollStats[client][mode][type2][Scope_AllTime] += count;
 				}
 			}
 			case StatType_GOKZPerfCount:
 			{
-				gI_GOKZPerfCount[client][mode][Scope_AllTime] = count;
+				gI_GOKZPerfCount[client][mode][Scope_AllTime] += count;
 			}
 		}
 	}
@@ -625,49 +443,29 @@ void SQLTxnSuccess_LoadClientBhopStats(Database db, int userid, int numQueries, 
 	gB_BhopStatsLoaded[client] = true;
 }
 
-void SQLTxnSuccess_LoadClientAirStats(Database db, int userid, int numQueries, DBResultSet[] results, any[] queryData)
+void SQLQuery_LoadClientAirStats(Database db, DBResultSet results, const char[] error, int userid)
 {
+	if (results == null)
+	{
+		LogError("[MoreStats] %s", error);
+		return;
+	}
+
 	int client = GetClientOfUserId(userid);
-	if (client == 0)
+	if (client == 0 || gB_AirStatsLoaded[client])
 	{
 		return;
 	}
 
-	while (results[0].FetchRow())
+	while (results.FetchRow())
 	{
-		int mode = results[0].FetchInt(0);
-		int airType = results[0].FetchInt(1);
-		int count = results[0].FetchInt(2);
+		int mode = results.FetchInt(0);
+		int airType = results.FetchInt(1);
+		int count = results.FetchInt(2);
 
-		switch (airType) {
-			case AirType_AirTime:
-			{
-				gI_AirTime[client][mode][Scope_AllTime] = count;
-			}
-			case AirType_Strafes:
-			{
-				gI_Strafes[client][mode][Scope_AllTime] = count;
-			}
-			case AirType_OverLap:
-			{
-				gI_Overlap[client][mode][Scope_AllTime] = count;
-			}
-			case AirType_DeadAir:
-			{
-				gI_DeadAir[client][mode][Scope_AllTime] = count;
-			}
-			case AirType_BadAngles:
-			{
-				gI_BadAngles[client][mode][Scope_AllTime] = count;
-			}
-			case AirType_AirAccelTime:
-			{
-				gI_AirAccelTime[client][mode][Scope_AllTime] = count;
-			}
-			case AirType_AirVelChangeTime:
-			{
-				gI_AirVelChangeTime[client][mode][Scope_AllTime] = count;
-			}
+		if (airType >= 0 && airType < AIRTYPE_COUNT)
+		{
+			gI_AirStats[client][mode][airType][Scope_AllTime] += count;
 		}
 	}
 

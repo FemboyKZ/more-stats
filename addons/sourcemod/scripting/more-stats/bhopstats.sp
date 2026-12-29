@@ -1,28 +1,25 @@
 void InitializeBhopStats(int client)
 {
 	ResetBhopTrackingVariables(client);
-	gB_BhopStatsLoaded[client] = false;	
-	gB_ChatScrollStats[client] = false;
-	
+	gB_BhopStatsLoaded[client] = false;
+
 	for (int mode = 0; mode < MODE_COUNT; mode++)
 	{
-		for (int scope = Scope_AllTime; scope < SCOPE_COUNT; scope++)
+		for (int scope = Scope_AllTime; scope < BHOPSTATS_MAXSCOPE; scope++)
 		{
-			FillArray(gI_BhopTicks[client][mode], sizeof(gI_BhopTicks[][]), scope, 0);
-			FillArray(gI_PerfStreaks[client][mode], sizeof(gI_PerfStreaks[][]), scope, 0);
+			ClearScope(gI_BhopTicks[client][mode], sizeof(gI_BhopTicks[][]), scope);
+			ClearScope(gI_PerfStreaks[client][mode], sizeof(gI_PerfStreaks[][]), scope);
 		}
-		ResetVariable(gI_SumRegisteredScrolls[client][mode], sizeof(gI_SumRegisteredScrolls[][]));
-		ResetVariable(gI_SumFastScrolls[client][mode], sizeof(gI_SumFastScrolls[][]));
-		ResetVariable(gI_SumSlowScrolls[client][mode], sizeof(gI_SumSlowScrolls[][]));
-		ResetVariable(gI_TimingTotal[client][mode], sizeof(gI_TimingTotal[][]));
-		ResetVariable(gI_TimingSamples[client][mode], sizeof(gI_TimingSamples[][]));
+		for (int type = 0; type < SCROLLEFF_COUNT; type++)
+		{
+			ResetVariable(gI_ScrollStats[client][mode][type], sizeof(gI_ScrollStats[][][]));
+		}
 		ResetVariable(gI_GOKZPerfCount[client][mode], sizeof(gI_GOKZPerfCount[][]));
 	}
 }
 
 void ResetBhopTrackingVariables(int client)
 {
-	gI_TickCount[client] = 0;
 	gI_CmdNum[client] = 0;
 	gI_LastPlusJumpCmdNum[client] = 0;
 	gB_Scrolling[client] = false;
@@ -32,6 +29,7 @@ void ResetBhopTrackingVariables(int client)
 	gI_RegisteredScrolls[client] = 0;
 	gI_FastScrolls[client] = 0;
 	gI_SlowScrolls[client] = 0;
+	gI_IdleTicks[client] = 0;
 	gI_LastButtons[client] = 0;
 	for (int mode = 0; mode < MODE_COUNT; mode++)
 	{
@@ -39,15 +37,9 @@ void ResetBhopTrackingVariables(int client)
 	}
 }
 
-void OnPlayerRunCmd_BhopStats(int client, int &buttons, int &cmdnum, int &tickcount)
+void OnPlayerRunCmd_BhopStats(int client, int &buttons, int &cmdnum)
 {
-	gI_TickCount[client] = tickcount;
 	gI_CmdNum[client] = cmdnum;
-
-	if (!gB_BhopStatsLoaded[client])
-	{
-		return;
-	}
 
 	if (gCV_sv_autobunnyhopping.BoolValue)
 	{
@@ -62,11 +54,18 @@ void OnPlayerRunCmd_BhopStats(int client, int &buttons, int &cmdnum, int &tickco
 	bool inJump = (buttons & IN_JUMP) != 0;
 	bool lastInJump = (lastButtons & IN_JUMP) != 0;
 
+	if (gB_Scrolling[client] && cmdnum > gI_LastPlusJumpCmdNum[client] + MAX_SCROLL_TICKS)
+	{
+		FinishScroll(client);
+	}
+
 	if (gB_Scrolling[client])
 	{
 		if (inJump && !lastInJump)
 		{
 			gI_RegisteredScrolls[client]++;
+			gI_SlowScrolls[client] += gI_IdleTicks[client];
+			gI_IdleTicks[client] = 0;
 		}
 		else if (inJump && lastInJump)
 		{
@@ -74,13 +73,14 @@ void OnPlayerRunCmd_BhopStats(int client, int &buttons, int &cmdnum, int &tickco
 		}
 		else if (!inJump && !lastInJump)
 		{
-			gI_SlowScrolls[client]++;
+			// Only slow if another scroll follows: lost or repeated commands distort the count after the last one.
+			gI_IdleTicks[client]++;
 		}
 	}
 
 	if (inJump)
 	{
-		if (cmdnum > gI_LastPlusJumpCmdNum[client] + MAX_SCROLL_TICKS)
+		if (!gB_Scrolling[client])
 		{
 			// Started scrolling
 			gB_Scrolling[client] = true;
@@ -89,47 +89,45 @@ void OnPlayerRunCmd_BhopStats(int client, int &buttons, int &cmdnum, int &tickco
 			gI_RegisteredScrolls[client] = 1;
 			gI_FastScrolls[client] = 0;
 			gI_SlowScrolls[client] = 0;
+			gI_IdleTicks[client] = 0;
 		}
 		gI_LastPlusJumpCmdNum[client] = cmdnum;
 	}
-	else if (gB_Scrolling[client])
-	{
-		if (cmdnum > gI_LastPlusJumpCmdNum[client] + MAX_SCROLL_TICKS)
-		{
-			// Stopped scrolling
-			gB_Scrolling[client] = false;
-
-			bool scrollCausedBhop = (gI_ScrollGroundTicks[client] >= 0);
-			int registeredScrolls = gI_RegisteredScrolls[client];
-			if (registeredScrolls > 2 && scrollCausedBhop)
-			{
-				int fastScrolls = gI_FastScrolls[client];
-				int slowScrolls = gI_SlowScrolls[client] - MAX_SCROLL_TICKS;
-
-				int timingOffset = GetScrollTimingOffset(gI_ScrollStartCmdNum[client], gI_LastPlusJumpCmdNum[client], gI_ScrollBhopCmdNum[client]);
-
-				if (gB_ChatScrollStats[client])
-				{
-					float effectivenessPercent = GetScrollEffectivenessPercent(registeredScrolls, fastScrolls, slowScrolls);
-					int groundTicks = gI_ScrollGroundTicks[client];
-					GOKZ_PrintToChat(client, true, "{lime}%d {grey}Scrolls ({lime}%0.0f%%%%{grey}) | {lime}%d {grey}/ {lime}%d {grey}Speed | {lime}%s%d {grey}Time | {lime}%d {grey}Ground",
-						registeredScrolls, effectivenessPercent,
-						slowScrolls, fastScrolls,
-						timingOffset >= 0 ? "+" : "", timingOffset,
-						groundTicks);
-				}
-
-				int mode = GOKZ_GetCoreOption(client, Option_Mode);
-				AddToVariable(client, gI_SumRegisteredScrolls[client][mode], registeredScrolls);
-				AddToVariable(client, gI_SumFastScrolls[client][mode], fastScrolls);
-				AddToVariable(client, gI_SumSlowScrolls[client][mode], slowScrolls);
-				AddToVariable(client, gI_TimingTotal[client][mode], timingOffset);
-				IncrementVariable(client, gI_TimingSamples[client][mode]);
-			}
-		}
-	}
 
 	gI_LastButtons[client] = buttons;
+}
+
+void FinishScroll(int client)
+{
+	gB_Scrolling[client] = false;
+
+	bool scrollCausedBhop = (gI_ScrollGroundTicks[client] >= 0);
+	int registeredScrolls = gI_RegisteredScrolls[client];
+	if (registeredScrolls > 2 && scrollCausedBhop)
+	{
+		int fastScrolls = gI_FastScrolls[client];
+		int slowScrolls = gI_SlowScrolls[client];
+
+		int timingOffset = GetScrollTimingOffset(gI_ScrollStartCmdNum[client], gI_LastPlusJumpCmdNum[client], gI_ScrollBhopCmdNum[client]);
+
+		if (gB_ChatScrollStats[client])
+		{
+			float effectivenessPercent = GetScrollEffectivenessPercent(registeredScrolls, fastScrolls, slowScrolls);
+			int groundTicks = gI_ScrollGroundTicks[client];
+			GOKZ_PrintToChat(client, true, "{lime}%d {grey}Scrolls ({lime}%0.0f%%%%{grey}) | {lime}%d {grey}/ {lime}%d {grey}Speed | {lime}%s%d {grey}Time | {lime}%d {grey}Ground",
+				registeredScrolls, effectivenessPercent,
+				slowScrolls, fastScrolls,
+				timingOffset >= 0 ? "+" : "", timingOffset,
+				groundTicks);
+		}
+
+		int mode = GOKZ_GetCoreOption(client, Option_Mode);
+		AddToVariable(client, gI_ScrollStats[client][mode][ScrollEff_RegisteredScrolls], registeredScrolls);
+		AddToVariable(client, gI_ScrollStats[client][mode][ScrollEff_FastScrolls], fastScrolls);
+		AddToVariable(client, gI_ScrollStats[client][mode][ScrollEff_SlowScrolls], slowScrolls);
+		AddToVariable(client, gI_ScrollStats[client][mode][ScrollEff_TimingTotal], timingOffset);
+		IncrementVariable(client, gI_ScrollStats[client][mode][ScrollEff_TimingSamples]);
+	}
 }
 
 float GetScrollEffectivenessPercent(int registeredScrolls, int fastScrolls, int slowScrolls)
@@ -155,89 +153,75 @@ int GetScrollTimingOffset(int begin, int end, int bhop)
 	return (rawOffset > 1) ? rawOffset - 1 : rawOffset + 1;
 }
 
-void EndPerfStreak(int client, int scope = 0)
+void EndPerfStreaks(int client)
 {
-	if (IsFakeClient(client) || !IsClientInGame(client))
+	for (int mode = 0; mode < MODE_COUNT; mode++)
 	{
-		return;
-	}
-	int mode = GOKZ_GetCoreOption(client, Option_Mode);
-	int streak;
-	if (scope)
-	{
-		streak = gI_CurrentPerfStreak[client][mode][scope];
-		if (streak > 0 && streak <= MAX_PERF_STREAK)
+		for (int scope = 0; scope < BHOPSTATS_MAXSCOPE; scope++)
 		{
-			int index = streak - 1;
-			gI_PerfStreaks[client][mode][index][scope]++;
+			EndPerfStreak(client, mode, scope);
 		}
-		gI_CurrentPerfStreak[client][mode][scope] = 0;
-		
-	}
-	else
-	{
-		for (scope = 0; scope < BHOPSTATS_MAXSCOPE; scope++)
-		{
-			streak = gI_CurrentPerfStreak[client][mode][scope];
-			if (streak > 0 && streak <= MAX_PERF_STREAK)
-			{
-				int index = streak - 1;
-				gI_PerfStreaks[client][mode][index][scope]++;
-			}
-		}
-		ResetVariable(gI_CurrentPerfStreak[client][mode], sizeof(gI_CurrentPerfStreak[][]));
 	}
 }
 
+void EndPerfStreak(int client, int mode, int scope)
+{
+	int streak = gI_CurrentPerfStreak[client][mode][scope];
+	if (streak > 0)
+	{
+		gI_PerfStreaks[client][mode][streak - 1][scope]++;
+	}
+	gI_CurrentPerfStreak[client][mode][scope] = 0;
+}
 
-void PrintBhopStats(int client, const int[][] bhopTicks, int length, int mode, int scope)
+void PrintBhopStats(int client, int mode, int scope)
 {
 	int sum = 0;
-	for (int i = 0; i < length; i++)
+	for (int i = 0; i < MAX_BHOP_TICKS; i++)
 	{
-		sum += bhopTicks[i][scope];
+		sum += gI_BhopTicks[client][mode][i][scope];
 	}
-	float percent = (gI_GOKZPerfCount[client][mode][scope] == 0) ? 0.0 : float(gI_GOKZPerfCount[client][mode][scope]) / sum * 100;
+	float percent = (sum == 0) ? 0.0 : float(gI_GOKZPerfCount[client][mode][scope]) / sum * 100;
 	PrintToConsole(client, "-----------------------");
 	PrintToConsole(client, "Bhop Stats (%d bhops)", sum);
 	PrintToConsole(client, "-----------------------");
 	PrintToConsole(client, "Perfs: %7d | %.2f%%", gI_GOKZPerfCount[client][mode][scope], percent);
 
-	for (int i = 0; i < length; i++)
+	for (int i = 0; i < MAX_BHOP_TICKS; i++)
 	{
 		int tick = i + 1;
-		int count = bhopTicks[i][scope];
+		int count = gI_BhopTicks[client][mode][i][scope];
 		percent = (sum == 0) ? 0.0 : count / float(sum) * 100.0;
 		PrintToConsole(client, "Tick %d: %6d | %.2f%%", tick, count, percent);
 	}
 }
 
-void PrintShortBhopStats(int client, const int[][][] bhopTicks, int length, int mode, int scope)
+void PrintShortBhopStats(int client, int mode, int scope)
 {
 	int sum = 0;
-	for (int i = 0; i < length; i++)
+	for (int i = 0; i < MAX_BHOP_TICKS; i++)
 	{
-		sum += bhopTicks[mode][i][scope];
+		sum += gI_BhopTicks[client][mode][i][scope];
 	}
 	int count = gI_GOKZPerfCount[client][mode][scope];
 	float percent = (sum == 0) ? 0.0: count / float(sum) * 100.0;
 	GOKZ_PrintToChat(client, true, "{lime}%N{grey}: {lime}%.2f{grey}%%%% Perfs (%d/%d)", client, percent, count, sum);
 }
 
-void PrintPerfStreaks(int client, const int[][] perfStreaks, int length, int scope)
+void PrintPerfStreaks(int client, int mode, int scope)
 {
 	int sum = 0;
 	for (int i = 0; i < MAX_PERF_STREAK; i++)
 	{
-		sum += perfStreaks[i][scope];
+		sum += gI_PerfStreaks[client][mode][i][scope];
 	}
 
 	PrintToConsole(client, "Perf Streaks (%d streaks)", sum);
 	PrintToConsole(client, "-------------------------");
-	for (int i = 0; i < length; i++)
+	for (int i = 0; i < MAX_PERF_STREAK; i++)
 	{
 		int streak = i + 1;
-		int count = perfStreaks[i][scope];
+		int count = gI_PerfStreaks[client][mode][i][scope];
 		float percent = (sum == 0) ? 0.0 : count / float(sum) * 100.0;
 		if (count != 0)
 		{
@@ -249,12 +233,18 @@ void PrintPerfStreaks(int client, const int[][] perfStreaks, int length, int sco
 			{
 				PrintToConsole(client, "Perfs %2d: %6d | %5.2f%%", streak, count, percent);
 			}
-		}		
+		}
 	}
 }
 
-void PrintScrollStats(int client, int registeredScrolls, int fastScrolls, int slowScrolls, int timingTotal, int timingSamples)
+void PrintScrollStats(int client, int mode, int scope)
 {
+	int registeredScrolls = gI_ScrollStats[client][mode][ScrollEff_RegisteredScrolls][scope];
+	int fastScrolls = gI_ScrollStats[client][mode][ScrollEff_FastScrolls][scope];
+	int slowScrolls = gI_ScrollStats[client][mode][ScrollEff_SlowScrolls][scope];
+	int timingTotal = gI_ScrollStats[client][mode][ScrollEff_TimingTotal][scope];
+	int timingSamples = gI_ScrollStats[client][mode][ScrollEff_TimingSamples][scope];
+
 	PrintToConsole(client, "Scroll Stats (%d scrolls)", registeredScrolls);
 	PrintToConsole(client, "-------------------------");
 	PrintToConsole(client, "Effectiveness: %0.2f%%", GetScrollEffectivenessPercent(registeredScrolls, fastScrolls, slowScrolls));
@@ -266,42 +256,35 @@ void PrintScrollStats(int client, int registeredScrolls, int fastScrolls, int sl
 
 void GOKZ_OnTimerEnd_Post_BhopStats(int client)
 {
-	EndPerfStreak(client, Scope_Run);
 	int mode = GOKZ_GetCoreOption(client, Option_Mode);
-	PrintBhopStats(client, gI_BhopTicks[client][mode], sizeof(gI_BhopTicks[][]), mode, Scope_Run);
+	EndPerfStreak(client, mode, Scope_Run);
+	PrintBhopStats(client, mode, Scope_Run);
 	PrintToConsole(client, "-----------------------");
-	PrintPerfStreaks(client, gI_PerfStreaks[client][mode], sizeof(gI_PerfStreaks[][]), Scope_Run);
+	PrintPerfStreaks(client, mode, Scope_Run);
 	PrintToConsole(client, "-----------------------");
-	PrintScrollStats(client, gI_SumRegisteredScrolls[client][mode][Scope_Run], 
-		gI_SumFastScrolls[client][mode][Scope_Run],
-		gI_SumSlowScrolls[client][mode][Scope_Run], 
-		gI_TimingTotal[client][mode][Scope_Run], 
-		gI_TimingSamples[client][mode][Scope_Run]);
-
+	PrintScrollStats(client, mode, Scope_Run);
 }
 
 void GOKZ_OnTimerStart_Post_BhopStats(int client)
 {
-	EndPerfStreak(client, Scope_Run);
-	int mode = GOKZ_GetCoreOption(client, Option_Mode)
-	FillArray(gI_BhopTicks[client][mode], sizeof(gI_BhopTicks[][]), Scope_Run, 0);
-	FillArray(gI_PerfStreaks[client][mode], sizeof(gI_PerfStreaks[][]), Scope_Run, 0);
-	gI_SumRegisteredScrolls[client][mode][Scope_Run] = 0;
-	gI_SumFastScrolls[client][mode][Scope_Run] = 0;
-	gI_SumSlowScrolls[client][mode][Scope_Run] = 0;
-	gI_TimingTotal[client][mode][Scope_Run] = 0;
-	gI_TimingSamples[client][mode][Scope_Run] = 0;
+	int mode = GOKZ_GetCoreOption(client, Option_Mode);
+	EndPerfStreak(client, mode, Scope_Run);
+	ClearScope(gI_BhopTicks[client][mode], sizeof(gI_BhopTicks[][]), Scope_Run);
+	ClearScope(gI_PerfStreaks[client][mode], sizeof(gI_PerfStreaks[][]), Scope_Run);
+	ClearScope(gI_ScrollStats[client][mode], sizeof(gI_ScrollStats[][]), Scope_Run);
 	gI_GOKZPerfCount[client][mode][Scope_Run] = 0;
-
 }
 
 public Action Movement_OnPlayerMovePre(int client, float origin[3], float velocity[3])
 {
 	gB_WalkMoveCalled[client] = false;
+	gB_WasOnLadder[client] = Movement_GetMovetype(client) == MOVETYPE_LADDER;
 	return Plugin_Continue;
 }
+
 public Action Movement_OnWalkMovePre(int client, float origin[3], float velocity[3])
 {
+	gB_WalkMoveCalled[client] = true;
 	gI_GroundTicks[client]++;
 	return Plugin_Continue;
 }
@@ -317,47 +300,35 @@ public Action Movement_OnPlayerMovePost(int client, float origin[3], float veloc
 
 void Movement_OnJumpPost_BhopStats(int client)
 {
-	if (gCV_sv_autobunnyhopping.BoolValue)
+	// Ground ticks stay 0 on a ladder, so a ladderhop would pass for a perf.
+	if (gCV_sv_autobunnyhopping.BoolValue || gB_WasOnLadder[client])
 	{
-		EndPerfStreak(client);
+		EndPerfStreaks(client);
 		return;
 	}
 
+	int mode = GOKZ_GetCoreOption(client, Option_Mode);
 	if (GOKZ_GetHitPerf(client))
 	{
-		IncrementVariable(client, gI_GOKZPerfCount[client][GOKZ_GetCoreOption(client, Option_Mode)]);
+		IncrementVariable(client, gI_GOKZPerfCount[client][mode]);
 	}
-	/*
-	int landingTick = Movement_GetLandingTick(client);
-	int groundTicks = gI_TickCount[client] - landingTick - 1;
-	// Jumpbug/Triggerhop perfs
-	if (gI_TickCount[client] == landingTick)
-	{
-		groundTicks = 0;
-	}
-	*/
+
 	int groundTicks = gI_GroundTicks[client];
-	// Scroll stats
-	if (groundTicks >= 0 && groundTicks < MAX_BHOP_TICKS)
+	if (groundTicks < MAX_BHOP_TICKS)
 	{
 		gI_ScrollGroundTicks[client] = groundTicks;
 		gI_ScrollBhopCmdNum[client] = gI_CmdNum[client];
-	}
-
-	// Bhop stats
-	if (groundTicks >= 0 && groundTicks < MAX_BHOP_TICKS)
-	{
-		IncrementVariable(client, gI_BhopTicks[client][GOKZ_GetCoreOption(client, Option_Mode)][groundTicks]);
+		IncrementVariable(client, gI_BhopTicks[client][mode][groundTicks]);
 	}
 
 	// Perf streaks
 	if (groundTicks == 0)
 	{
-		IncrementVariable(client, gI_CurrentPerfStreak[client][GOKZ_GetCoreOption(client, Option_Mode)], false, MAX_PERF_STREAK);
+		IncrementVariable(client, gI_CurrentPerfStreak[client][mode], false, MAX_PERF_STREAK);
 	}
 	else
 	{
-		EndPerfStreak(client);
+		EndPerfStreaks(client);
 	}
 }
 
@@ -365,50 +336,7 @@ void GOKZ_OnOptionChanged_BhopStats(int client, const char[] option)
 {
 	if (StrEqual(option, gC_CoreOptionNames[Option_Mode]))
 	{
+		EndPerfStreaks(client);
 		ResetBhopTrackingVariables(client);
 	}
-}
-
-int GetBhopTicks(int client, int mode, int tick, int scope)
-{
-	return gI_BhopTicks[client][mode][tick][scope];
-}
-
-int GetPerfStreaks(int client, int mode, int streak, int scope)
-{
-	return gI_PerfStreaks[client][mode][streak][scope];
-}
-
-int GetScrollStats(int client, int mode, int type, int scope)
-{
-	switch (type)
-	{
-		case 0:
-		{
-			return gI_SumRegisteredScrolls[client][mode][scope];
-		}
-		case 1:
-		{
-			return gI_SumFastScrolls[client][mode][scope];
-		}
-		case 2:
-		{
-			return gI_SumSlowScrolls[client][mode][scope];
-		}
-		case 3:
-		{
-			return gI_TimingTotal[client][mode][scope];
-		}
-		case 4:
-		{
-			return gI_TimingSamples[client][mode][scope];
-		}
-	}
-	// Should not happen
-	return -1;
-}
-
-int GetPerfCount(int client, int mode, int scope)
-{
-	return gI_GOKZPerfCount[client][mode][scope];
 }
