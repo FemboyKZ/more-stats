@@ -20,10 +20,10 @@
 public Plugin myinfo =
 {
 	name = "More Stats",
-	author = "Szwagi, zer0.k",
-	description = "Tracks various KZ related statistics",
-	version = "v3.1.3",
-	url = "https://github.com/zer0k-z/more-stats"
+	author = "Szwagi, zer0.k, jvnipers",
+	description = "Tracks various KZ related statistics, FKZ Fork",
+	version = "v4.0.0",
+	url = "https://github.com/FemboyKZ/more-stats"
 };
 
 // ===== [ PLUGIN EVENTS ] =====
